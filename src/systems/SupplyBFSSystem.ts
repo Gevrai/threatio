@@ -10,11 +10,17 @@ import {
   SUPPLY_BFS_DEPTH_CAP, SUPPLY_FULL, SUPPLY_CUT,
   SUPPLY_CONTESTED, SUPPLY_AGRI_CONTESTED,
   OCEAN_WORLD_DEPTH_BONUS, SUPPLY_DEBOUNCE_TICKS,
+  DEEP_LOGISTICS_DEPTH_BONUS,
   PlanetType,
 } from '@/config';
+import type { SectorSystem } from './SectorSystem';
+import { SectorBonusType } from './SectorSystem';
 
 export class SupplyBFSSystem implements System {
   private combatDebounce = 0;
+  private sectorSystem: SectorSystem | null = null;
+
+  setSectorSystem(ss: SectorSystem): void { this.sectorSystem = ss; }
 
   notifyCombat(): void {
     this.combatDebounce = SUPPLY_DEBOUNCE_TICKS;
@@ -107,6 +113,13 @@ export class SupplyBFSSystem implements System {
       const planet = world.getComponent<PlanetComponent>(id, 'Planet')!;
       if (planet.planetType === PlanetType.OceanWorld) {
         depth += OCEAN_WORLD_DEPTH_BONUS;
+      }
+      // DeepLogistics sector bonus: +1 supply depth
+      if (this.sectorSystem && planet.sectorId) {
+        if (this.sectorSystem.playerHasSectorBonus(planet.sectorId, playerId, SectorBonusType.DeepLogistics)) {
+          depth += DEEP_LOGISTICS_DEPTH_BONUS;
+          break; // only apply once per player
+        }
       }
     }
     return depth;

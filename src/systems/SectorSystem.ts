@@ -44,6 +44,30 @@ export class SectorSystem implements System {
     return this.sectorStates.get(sectorId);
   }
 
+  /** Look up sector state by sector ID (used by other systems via planet.sectorId) */
+  getSectorStateByPlanetSectorId(sectorId: string): SectorState | undefined {
+    return this.sectorStates.get(sectorId);
+  }
+
+  /** Get the definition for a sector */
+  getSectorDef(sectorId: string): SectorDefinition | undefined {
+    return this.sectors.find(s => s.id === sectorId);
+  }
+
+  /** Check if a player has full control of a sector with a specific bonus */
+  hasBonus(sectorId: string, playerId: number, bonusType: SectorBonusType): boolean {
+    const state = this.sectorStates.get(sectorId);
+    if (!state?.isFullControl || state.controlledBy !== playerId) return false;
+    const def = this.sectors.find(s => s.id === sectorId);
+    return def?.bonusType === bonusType;
+  }
+
+  /** Get all sector IDs containing a planet with given sectorId where the player has full control of the given bonus type */
+  playerHasSectorBonus(sectorId: string | null, playerId: number, bonusType: SectorBonusType): boolean {
+    if (!sectorId) return false;
+    return this.hasBonus(sectorId, playerId, bonusType);
+  }
+
   getAllSectorStates(): SectorState[] {
     return [...this.sectorStates.values()];
   }

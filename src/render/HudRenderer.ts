@@ -14,6 +14,7 @@ export class HudRenderer {
   private pips: Container;
   private alerts: Container;
   private localPlayerId = 1;
+  private onPipClick: ((label: string) => void) | null = null;
 
   constructor(renderer: GameRenderer) {
     this.renderer = renderer;
@@ -24,6 +25,11 @@ export class HudRenderer {
 
   setLocalPlayerId(id: number): void {
     this.localPlayerId = id;
+  }
+
+  /** Set callback for pip clicks */
+  setOnPipClick(handler: (label: string) => void): void {
+    this.onPipClick = handler;
   }
 
   update(snapshot: GameSnapshot, time: number): void {
@@ -233,6 +239,10 @@ export class HudRenderer {
     pipContainer.eventMode = 'static';
     pipContainer.cursor = 'pointer';
     pipContainer.label = `pip-${label}`;
+    pipContainer.on('pointerdown', (e: import('pixi.js').FederatedPointerEvent) => {
+      e.stopPropagation();
+      this.onPipClick?.(label);
+    });
 
     this.pips.addChild(pipContainer);
   }

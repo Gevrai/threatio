@@ -55,10 +55,11 @@ export const MAP_2P_BINARY_STAR: MapDefinition = {
 
     // Center contested
     { id: 3, name: 'Nexus Relay', type: PlanetType.CommandRelay, x: 550, y: 300, radius: 28, adjacentIds: [2, 6, 8], sectorId: null, startingOwner: null, startingArmies: 5, assignedOrder: OrderType.RUPTURE },
+    { id: 16, name: 'Warp Beacon', type: PlanetType.CommandRelay, x: 550, y: 700, radius: 26, adjacentIds: [9, 10, 15], sectorId: null, startingOwner: null, startingArmies: 4, assignedOrder: OrderType.WARP_JAM },
     { id: 5, name: 'Nebula Alpha', type: PlanetType.Normal, x: 350, y: 500, radius: 22, adjacentIds: [2, 9], sectorId: 'center', startingOwner: null, startingArmies: 3 },
     { id: 8, name: 'Rift Gate', type: PlanetType.GasGiant, x: 550, y: 500, radius: 30, adjacentIds: [3, 10], sectorId: 'center', startingOwner: null, startingArmies: 0 },
-    { id: 10, name: 'Deep Ocean', type: PlanetType.OceanWorld, x: 550, y: 700, radius: 24, adjacentIds: [8, 9, 11], sectorId: 'center', startingOwner: null, startingArmies: 0 },
-    { id: 9, name: 'Harvest Alpha', type: PlanetType.AgriWorld, x: 350, y: 700, radius: 24, adjacentIds: [5, 7, 10], sectorId: null, startingOwner: null, startingArmies: 0 },
+    { id: 10, name: 'Deep Ocean', type: PlanetType.OceanWorld, x: 450, y: 700, radius: 24, adjacentIds: [8, 9, 11, 16], sectorId: 'center', startingOwner: null, startingArmies: 0 },
+    { id: 9, name: 'Harvest Alpha', type: PlanetType.AgriWorld, x: 350, y: 700, radius: 24, adjacentIds: [5, 7, 10, 16], sectorId: null, startingOwner: null, startingArmies: 0 },
     { id: 7, name: 'Outpost Alpha', type: PlanetType.Normal, x: 150, y: 700, radius: 22, adjacentIds: [4, 9], sectorId: null, startingOwner: null, startingArmies: 3 },
 
     // Player 2 sector (right)
@@ -67,7 +68,7 @@ export const MAP_2P_BINARY_STAR: MapDefinition = {
     { id: 12, name: 'Beta Belt', type: PlanetType.AsteroidBelt, x: 950, y: 500, radius: 22, adjacentIds: [13, 14], sectorId: 'beta', startingOwner: null, startingArmies: 0 },
     { id: 11, name: 'Nebula Beta', type: PlanetType.Normal, x: 750, y: 500, radius: 22, adjacentIds: [6, 10], sectorId: 'center', startingOwner: null, startingArmies: 3 },
     { id: 14, name: 'Outpost Beta', type: PlanetType.Normal, x: 950, y: 700, radius: 22, adjacentIds: [12, 15], sectorId: null, startingOwner: null, startingArmies: 3 },
-    { id: 15, name: 'Harvest Beta', type: PlanetType.AgriWorld, x: 750, y: 700, radius: 24, adjacentIds: [11, 14, 10], sectorId: null, startingOwner: null, startingArmies: 0 },
+    { id: 15, name: 'Harvest Beta', type: PlanetType.AgriWorld, x: 750, y: 700, radius: 24, adjacentIds: [11, 14, 16], sectorId: null, startingOwner: null, startingArmies: 0 },
   ],
   sectors: [
     { id: 'alpha', name: 'Alpha Sector', bonusType: SectorBonusType.Industrial, planetIds: [1, 2, 4] },

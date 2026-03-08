@@ -89,6 +89,14 @@ export class GameStateManager {
     this.combatSystem.setEventBus(this.eventBus);
     this.siegeSystem.setEventBus(this.eventBus);
     this.orderSystem.setEventBus(this.eventBus);
+
+    // Wire cross-system references
+    this.fleetSystem.setOrderSystem(this.orderSystem);
+    this.fleetSystem.setSectorSystem(this.sectorSystem);
+    this.generationSystem.setSectorSystem(this.sectorSystem);
+    this.combatSystem.setSectorSystem(this.sectorSystem);
+    this.combatSystem.setSupplySystem(this.supplySystem);
+    this.supplySystem.setSectorSystem(this.sectorSystem);
   }
 
   onTick(callback: (tick: number, events: GameEvent[]) => void): void {

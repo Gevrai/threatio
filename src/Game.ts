@@ -47,6 +47,7 @@ export class Game {
   private lobbyPlayers: Array<{ name: string; color: string; isBot: boolean }> = [];
   private latestSnapshot: GameSnapshot | null = null;
   private animationFrameId = 0;
+  private networkPeers: string[] = []; // peer IDs of remote players
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -81,7 +82,7 @@ export class Game {
       case 'host':
         this.isHost = true;
         this.lobbyPlayers = [{ name: this.playerName, color: PLAYER_COLORS[0], isBot: false }];
-        this.updateLobbyUI('LOCAL');
+        this.hostMultiplayer();
         break;
 
       case 'join':
@@ -117,6 +118,44 @@ export class Game {
     this.lobbyUI.show(code, this.isHost, this.lobbyPlayers);
   }
 
+  /** Host a multiplayer room via P2P */
+  private async hostMultiplayer(): Promise<void> {
+    try {
+      const code = await this.network.hostGame();
+
+      // Listen for remote players joining
+      this.network.onEvent((event) => {
+        if (event.type === 'player_joined') {
+          const color = PLAYER_COLORS[this.lobbyPlayers.length % PLAYER_COLORS.length];
+          this.networkPeers.push(event.peerId);
+          this.lobbyPlayers.push({ name: event.name, color, isBot: false });
+          this.updateLobbyUI(code);
+        } else if (event.type === 'player_left') {
+          const idx = this.networkPeers.indexOf(event.peerId);
+          if (idx >= 0) {
+            this.networkPeers.splice(idx, 1);
+            // Remove corresponding non-bot, non-host player from lobby
+            const playerIdx = 1 + idx; // skip host at index 0
+            if (playerIdx < this.lobbyPlayers.length && !this.lobbyPlayers[playerIdx].isBot) {
+              this.lobbyPlayers.splice(playerIdx, 1);
+            }
+            this.updateLobbyUI(code);
+          }
+        } else if (event.type === 'fleet_order') {
+          this.gsm.sendFleet(event.order);
+        } else if (event.type === 'order_activation') {
+          this.gsm.activateOrder(event.activation);
+        }
+      });
+
+      this.updateLobbyUI(code);
+    } catch (err) {
+      console.error('[Game] Failed to host:', err);
+      // Fall back to local-only mode
+      this.updateLobbyUI('LOCAL');
+    }
+  }
+
   private async joinMultiplayer(code: string): Promise<void> {
     try {
       await this.network.joinGame(code);
@@ -141,14 +180,21 @@ export class Game {
     this.lobbyUI.hide();
 
     // Determine player count and select map
-    const playerCount = 1 + this.bots.length; // host + bots (no multiplayer peers for now)
+    const humanCount = 1 + this.networkPeers.length;
+    const playerCount = humanCount + this.bots.length;
     this.mapDef = getMapForPlayerCount(playerCount);
+
+    // Build player name list: host + remote peers
+    const playerNames = [this.playerName];
+    for (const peerId of this.networkPeers) {
+      playerNames.push(peerId.slice(-4));
+    }
 
     // Build the map
     const result = buildMap(
       this.gsm.world,
       this.mapDef,
-      [this.playerName],
+      playerNames,
       this.bots
     );
 
@@ -196,28 +242,58 @@ export class Game {
       switch (event.type) {
         case 'fleet_order':
           if (event.sourcePlanetId !== undefined && event.targetPlanetId !== undefined) {
-            this.gsm.sendFleet({
+            const order = {
               playerId: this.localPlayerId,
               sourcePlanetId: event.sourcePlanetId,
               targetPlanetId: event.targetPlanetId,
               armyPercent: event.armyPercent ?? 0.5,
-            });
+            };
+            this.gsm.sendFleet(order);
+            if (!this.isHost) this.network.sendFleetOrder(order);
             this.audio.playSend();
           }
           break;
-        case 'blitz_activate':
-          this.gsm.activateOrder({ playerId: this.localPlayerId, orderType: OrderType.BLITZ });
+        case 'blitz_activate': {
+          const activation = { playerId: this.localPlayerId, orderType: OrderType.BLITZ };
+          this.gsm.activateOrder(activation);
+          if (!this.isHost) this.network.sendOrderActivation(activation);
           break;
+        }
         case 'order_activate': {
-          const player = this.findLocalPlayer();
-          if (player?.orderSlot) {
-            this.gsm.activateOrder({
+          if (event.targetPlanetId !== undefined && event.orderType) {
+            // Targeted order with planet already selected
+            const activation = {
               playerId: this.localPlayerId,
-              orderType: player.orderSlot as OrderType,
-            });
+              orderType: event.orderType as OrderType,
+              targetPlanetId: event.targetPlanetId,
+            };
+            this.gsm.activateOrder(activation);
+            if (!this.isHost) this.network.sendOrderActivation(activation);
+          } else {
+            // Non-targeted order or need to enter target selection
+            const player = this.findLocalPlayer();
+            if (!player?.orderSlot) break;
+            const orderType = player.orderSlot;
+            if (orderType === OrderType.RUPTURE || orderType === OrderType.WARP_JAM) {
+              // Enter target selection mode
+              this.inputSystem.enterTargetSelectMode(orderType);
+            } else {
+              const activation = { playerId: this.localPlayerId, orderType };
+              this.gsm.activateOrder(activation);
+              if (!this.isHost) this.network.sendOrderActivation(activation);
+            }
           }
           break;
         }
+      }
+    });
+
+    // Wire HUD pip clicks to input system
+    this.hudRenderer.setOnPipClick((label) => {
+      if (label === 'BLITZ') {
+        this.inputSystem.activateBlitz();
+      } else {
+        this.inputSystem.activateOrder();
       }
     });
 
@@ -235,6 +311,14 @@ export class Game {
       // Update latest snapshot
       this.latestSnapshot = this.gsm.getSnapshot();
 
+      // Broadcast snapshot to connected peers (host only)
+      if (this.isHost && this.networkPeers.length > 0) {
+        this.network.broadcastSnapshot(this.latestSnapshot);
+        if (events.length > 0) {
+          this.network.broadcastEvents(events);
+        }
+      }
+
       // Check for match end
       if (this.gsm.matchPhase === MatchPhase.ENDED) {
         this.showEndScreen();
@@ -243,7 +327,23 @@ export class Game {
 
     // Start the match
     this.gsm.startMatch();
+
+    // Broadcast game start to remote peers
+    if (this.isHost && this.networkPeers.length > 0) {
+      this.network.broadcastGameStart(this.gsm.getSnapshot());
+    }
+
     this.startRenderLoop();
+
+    // Wire planet input listeners after first render creates planet containers
+    requestAnimationFrame(() => {
+      const containers = new Map<number, import('pixi.js').Container>();
+      for (const [entityId] of this.entityToMapId) {
+        const container = this.planetRenderer.getContainer(entityId);
+        if (container) containers.set(entityId, container);
+      }
+      this.inputSystem.setupPlanetListeners(containers);
+    });
   }
 
   private handleGameEvent(event: GameEvent): void {
@@ -331,6 +431,7 @@ export class Game {
     this.gsm = new GameStateManager();
     this.latestSnapshot = null;
     this.botAI = new BotAI();
+    this.networkPeers = [];
 
     // Re-initialize renderers
     this.renderer.planetLayer.removeChildren();

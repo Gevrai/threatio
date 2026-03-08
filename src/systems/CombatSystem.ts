@@ -11,16 +11,24 @@ import type { PlayerComponent, SiegeComponent } from '@/components';
 import {
   getAttackerBonus, ASTEROID_BELT_DEFENSE_BONUS,
   PlanetType, BLITZ_ATTACK_BONUS, EMBER_DEFENSE_BONUS,
-  GARRISON_DROP_ON_ELIMINATION, SiegeState,
+  GARRISON_DROP_ON_ELIMINATION, SiegeState, BULWARK_DEFENSE_BONUS,
 } from '@/config';
 import type { GameEvent, GameEventBus } from '@/systems/GameStateManager';
+import type { SectorSystem } from './SectorSystem';
+import { SectorBonusType } from './SectorSystem';
+import type { SupplyBFSSystem } from './SupplyBFSSystem';
 
 export class CombatSystem implements System {
   private eventBus: GameEventBus | null = null;
+  private sectorSystem: SectorSystem | null = null;
+  private supplySystem: SupplyBFSSystem | null = null;
 
   setEventBus(bus: GameEventBus): void {
     this.eventBus = bus;
   }
+
+  setSectorSystem(ss: SectorSystem): void { this.sectorSystem = ss; }
+  setSupplySystem(ss: SupplyBFSSystem): void { this.supplySystem = ss; }
 
   update(world: World, _dt: number): void {
     const fleetIds = world.query('Fleet');
@@ -94,6 +102,12 @@ export class CombatSystem implements System {
       if (defenderPlayer?.orderActive && defenderPlayer.orderSlot === 'EMBER') {
         defenseBonus += EMBER_DEFENSE_BONUS;
       }
+      // Bulwark sector bonus: +15% defense when defender fully controls a Bulwark sector
+      if (owner.playerId && this.sectorSystem && planet.sectorId) {
+        if (this.sectorSystem.playerHasSectorBonus(planet.sectorId, owner.playerId, SectorBonusType.Bulwark)) {
+          defenseBonus += BULWARK_DEFENSE_BONUS;
+        }
+      }
 
       const effectiveAttack = totalAttackArmies * (1 + attackBonus);
       const effectiveDefense = garrison.armies * (1 + defenseBonus);
@@ -131,6 +145,11 @@ export class CombatSystem implements System {
     // Destroy all arrived fleet entities
     for (const fId of arrivedFleetEntityIds) {
       world.destroyEntity(fId);
+    }
+
+    // Notify supply system of combat for debounce
+    if (arrivedFleets.size > 0) {
+      this.supplySystem?.notifyCombat();
     }
   }
 }

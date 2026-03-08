@@ -12,8 +12,14 @@ import {
   PlanetType, OVERDRIVE_GEN_BONUS, INDUSTRIAL_SECTOR_BONUS,
 } from '@/config';
 import type { PlayerComponent } from '@/components';
+import type { SectorSystem } from './SectorSystem';
+import { SectorBonusType } from './SectorSystem';
 
 export class GenerationSystem implements System {
+  private sectorSystem: SectorSystem | null = null;
+
+  setSectorSystem(ss: SectorSystem): void { this.sectorSystem = ss; }
+
   update(world: World, _dt: number): void {
     const planets = world.query('Planet', 'Ownership', 'Garrison', 'Supply', 'Generation');
     const players = world.query('Player');
@@ -44,6 +50,13 @@ export class GenerationSystem implements System {
       // OVERDRIVE order bonus
       if (player?.orderActive && player.orderSlot === 'OVERDRIVE') {
         totalRate *= (1 + OVERDRIVE_GEN_BONUS);
+      }
+
+      // Industrial sector bonus: +20% gen rate when fully controlling an Industrial sector
+      if (owner.playerId && this.sectorSystem && planet.sectorId) {
+        if (this.sectorSystem.playerHasSectorBonus(planet.sectorId, owner.playerId, SectorBonusType.Industrial)) {
+          totalRate *= (1 + INDUSTRIAL_SECTOR_BONUS);
+        }
       }
 
       gen.effectiveRate = totalRate;

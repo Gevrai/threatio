@@ -14,6 +14,7 @@ export interface InputEvent {
   sourcePlanetId?: number;
   targetPlanetId?: number;
   armyPercent?: number;
+  orderType?: string;
 }
 
 export type InputHandler = (event: InputEvent) => void;
@@ -35,6 +36,10 @@ export class InputSystem {
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private dragStartPos = { x: 0, y: 0 };
   private currentPointerPos = { x: 0, y: 0 };
+
+  // Order target selection mode
+  private _targetSelectMode = false;
+  private _targetSelectOrderType: string | null = null;
 
   constructor(renderer: GameRenderer, fleetRenderer: FleetRenderer) {
     this.renderer = renderer;
@@ -69,29 +74,54 @@ export class InputSystem {
       container.cursor = 'pointer';
 
       container.on('pointerdown', (e: FederatedPointerEvent) => {
+        // If in target selection mode, select this planet as target
+        if (this._targetSelectMode) {
+          e.stopPropagation();
+          this.handler?.({
+            type: 'order_activate',
+            targetPlanetId: entityId,
+            orderType: this._targetSelectOrderType ?? undefined,
+          });
+          this.cancelTargetSelect();
+          return;
+        }
+
         e.stopPropagation();
         this.onPlanetDown(entityId, e);
       });
     }
 
     // Global pointer move and up
-    this.renderer.app.stage.on('pointermove', (e: FederatedPointerEvent) => {
+    const stage = this.renderer.app.stage;
+    stage.eventMode = 'static';
+
+    stage.on('pointermove', (e: FederatedPointerEvent) => {
       this.onPointerMove(e);
     });
 
-    this.renderer.app.stage.on('pointerup', (e: FederatedPointerEvent) => {
+    stage.on('pointerup', (e: FederatedPointerEvent) => {
       this.onPointerUp(e);
     });
 
-    this.renderer.app.stage.on('pointerupoutside', () => {
+    stage.on('pointerupoutside', () => {
       this.cancelDrag();
     });
   }
 
-  /** Set up pip interaction */
-  setupPipListeners(): void {
-    // Pips are recreated each frame, so we handle via labels in the UI layer
-    // The game loop handles pip clicks through the HUD container
+  /** Enter target selection mode for targeted orders */
+  enterTargetSelectMode(orderType: string): void {
+    this._targetSelectMode = true;
+    this._targetSelectOrderType = orderType;
+  }
+
+  /** Cancel target selection */
+  cancelTargetSelect(): void {
+    this._targetSelectMode = false;
+    this._targetSelectOrderType = null;
+  }
+
+  get isTargetSelectMode(): boolean {
+    return this._targetSelectMode;
   }
 
   private onPlanetDown(entityId: number, e: FederatedPointerEvent): void {

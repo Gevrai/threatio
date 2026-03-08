@@ -13,6 +13,9 @@ import {
   BASE_FLEET_SPEED, GAS_GIANT_SPEED_BONUS, TRANSIT_CORRIDOR_SPEED_BONUS,
   PlanetType, QUICK_FLICK_PERCENT,
 } from '@/config';
+import type { OrderSystem } from './OrderSystem';
+import type { SectorSystem } from './SectorSystem';
+import { SectorBonusType } from './SectorSystem';
 
 export interface FleetOrder {
   playerId: number;
@@ -23,6 +26,11 @@ export interface FleetOrder {
 
 export class FleetMovementSystem implements System {
   private pendingOrders: FleetOrder[] = [];
+  private orderSystem: OrderSystem | null = null;
+  private sectorSystem: SectorSystem | null = null;
+
+  setOrderSystem(os: OrderSystem): void { this.orderSystem = os; }
+  setSectorSystem(ss: SectorSystem): void { this.sectorSystem = ss; }
 
   queueOrder(order: FleetOrder): void {
     this.pendingOrders.push(order);
@@ -66,9 +74,8 @@ export class FleetMovementSystem implements System {
       // Check adjacency
       if (!planet.adjacentPlanetIds.includes(targetPlanetId)) continue;
 
-      // Check WARP JAM
-      const player = playerMap.get(playerId);
-      // (WARP_JAM prevents sending from a jammed planet - handled by order system external check)
+      // Check WARP JAM — blocked if source planet is jammed
+      if (this.orderSystem?.isJammed(sourcePlanetId)) continue;
 
       // Calculate armies to send
       const armiesToSend = Math.max(1, Math.floor(garrison.armies * armyPercent));
@@ -81,10 +88,20 @@ export class FleetMovementSystem implements System {
       const supply = world.getComponent<SupplyComponent>(sourcePlanetId, 'Supply');
       const supplyAtLaunch = supply?.status ?? 0;
 
-      // Calculate speed (check for Gas Giant bonus)
+      // Calculate speed (check for Gas Giant + Transit sector bonuses)
       let speed = BASE_FLEET_SPEED;
       if (planet.planetType === PlanetType.GasGiant) {
         speed *= (1 + GAS_GIANT_SPEED_BONUS);
+      }
+      // Transit sector bonus: applies when source planet is in a fully-controlled Transit sector
+      if (this.sectorSystem && planet.sectorId) {
+        const sectorState = this.sectorSystem.getSectorStateByPlanetSectorId(planet.sectorId);
+        if (sectorState?.isFullControl && sectorState.controlledBy === playerId) {
+          const sectorDef = this.sectorSystem.getSectorDef(planet.sectorId);
+          if (sectorDef?.bonusType === SectorBonusType.Transit) {
+            speed *= (1 + TRANSIT_CORRIDOR_SPEED_BONUS);
+          }
+        }
       }
 
       // Create fleet entity

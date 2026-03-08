@@ -22,10 +22,18 @@ export interface OrderActivation {
   targetPlanetId?: EntityId; // for RUPTURE and WARP_JAM
 }
 
+/** Active WARP_JAM on a specific planet */
+export interface WarpJamEntry {
+  targetPlanetId: EntityId;
+  remainingTicks: number;
+}
+
 export class OrderSystem implements System {
   private matchTick = 0;
   private pendingActivations: OrderActivation[] = [];
   private eventBus: GameEventBus | null = null;
+  /** Active WARP_JAM effects keyed by target planet */
+  readonly activeJams = new Map<EntityId, WarpJamEntry>();
 
   setEventBus(bus: GameEventBus): void {
     this.eventBus = bus;
@@ -35,8 +43,21 @@ export class OrderSystem implements System {
     this.pendingActivations.push(activation);
   }
 
+  /** Check if a planet is currently jammed */
+  isJammed(planetId: EntityId): boolean {
+    return this.activeJams.has(planetId);
+  }
+
   update(world: World, _dt: number): void {
     this.matchTick++;
+
+    // Tick down active WARP_JAM effects
+    for (const [planetId, jam] of this.activeJams) {
+      jam.remainingTicks--;
+      if (jam.remainingTicks <= 0) {
+        this.activeJams.delete(planetId);
+      }
+    }
 
     // Build player lookup
     const playerMap = new Map<number, { entity: EntityId; comp: PlayerComponent }>();
@@ -179,11 +200,15 @@ export class OrderSystem implements System {
         p.orderActive = true;
         p.orderRemainingTicks = EMBER_DURATION_TICKS;
         break;
-      case OrderType.WARP_JAM:
-        // Mark target planet as jammed (simplified: stored on player for now)
-        p.orderActive = true;
-        p.orderRemainingTicks = WARP_JAM_DURATION_TICKS;
+      case OrderType.WARP_JAM: {
+        if (!activation.targetPlanetId) return;
+        this.activeJams.set(activation.targetPlanetId, {
+          targetPlanetId: activation.targetPlanetId,
+          remainingTicks: WARP_JAM_DURATION_TICKS,
+        });
+        p.orderSlot = null; // consumed (instant targeted effect)
         break;
+      }
     }
 
     this.eventBus?.emit({
