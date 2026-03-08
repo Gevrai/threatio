@@ -455,9 +455,12 @@ export class Game {
             this.network.sendOrderActivation(activation);
           } else {
             // Non-targeted order or need to enter target selection
-            const player = this.findLocalPlayer();
-            if (!player?.orderSlot) break;
-            const orderType = player.orderSlot;
+            // Use latest snapshot instead of ECS (client has no Player entities)
+            const localSnap = this.latestSnapshot?.players.find(
+              (p) => p.playerId === this.localPlayerId,
+            );
+            if (!localSnap?.orderSlot) break;
+            const orderType = localSnap.orderSlot as OrderType;
             if (orderType === OrderType.RUPTURE || orderType === OrderType.WARP_JAM) {
               this.inputSystem.enterTargetSelectMode(orderType);
             } else {
