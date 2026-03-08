@@ -249,3 +249,57 @@ export class EndScreenUI {
     }
   }
 }
+
+export class DisconnectUI {
+  private container: HTMLElement;
+  private root: HTMLElement | null = null;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+  }
+
+  show(onReturn: () => void): void {
+    this.hide();
+    this.root = document.createElement('div');
+    this.root.id = 'disconnect-screen';
+
+    this.root.innerHTML = `
+      <style>
+        #disconnect-screen {
+          position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          background: radial-gradient(ellipse at center, rgba(20,10,10,0.96) 0%, rgba(10,5,5,0.99) 100%);
+          font-family: 'Orbitron', 'Rajdhani', sans-serif; color: #eef;
+          z-index: 200; animation: fadeIn 0.4s ease;
+        }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        #disconnect-screen .icon { font-size: 48px; margin-bottom: 16px; }
+        #disconnect-screen h2 {
+          font-size: 22px; font-weight: 900; letter-spacing: 4px; color: #ff6644; margin-bottom: 12px;
+        }
+        #disconnect-screen p { color: #889; font-size: 13px; letter-spacing: 2px; margin-bottom: 32px; }
+        #disconnect-screen .btn-return {
+          padding: 14px 40px; border: 2px solid #4488ff; border-radius: 8px;
+          background: rgba(68, 136, 255, 0.1); color: #aaccff;
+          font-family: 'Orbitron', sans-serif; font-size: 14px; font-weight: 700;
+          letter-spacing: 3px; cursor: pointer; transition: all 0.2s;
+        }
+        #disconnect-screen .btn-return:hover { background: rgba(68, 136, 255, 0.3); color: #fff; transform: scale(1.03); }
+      </style>
+      <div class="icon">⚡</div>
+      <h2>HOST DISCONNECTED</h2>
+      <p>THE HOST LEFT THE GAME</p>
+      <button class="btn-return" id="btn-return-lobby">RETURN TO LOBBY</button>
+    `;
+
+    this.container.appendChild(this.root);
+    this.root.querySelector('#btn-return-lobby')?.addEventListener('click', onReturn);
+  }
+
+  hide(): void {
+    if (this.root) {
+      this.root.remove();
+      this.root = null;
+    }
+  }
+}

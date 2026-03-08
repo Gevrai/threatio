@@ -10,7 +10,7 @@ import { FleetRenderer } from '@/render/FleetRenderer';
 import { HudRenderer } from '@/render/HudRenderer';
 import { ParticleSystem } from '@/render/ParticleSystem';
 import { InputSystem } from '@/input/InputSystem';
-import { LobbyUI, EndScreenUI } from '@/ui/Screens';
+import { LobbyUI, EndScreenUI, DisconnectUI } from '@/ui/Screens';
 import { AudioSystem } from '@/audio/AudioSystem';
 import { BotAI } from '@/ai/BotAI';
 import { NetworkManager } from '@/net/NetworkManager';
@@ -34,6 +34,7 @@ export class Game {
   private network: NetworkManager;
   private lobbyUI: LobbyUI;
   private endScreen: EndScreenUI;
+  private disconnectUI: DisconnectUI;
 
   // State
   private container: HTMLElement;
@@ -62,6 +63,7 @@ export class Game {
     this.network = new NetworkManager();
     this.lobbyUI = new LobbyUI(container, (action) => this.handleLobbyAction(action));
     this.endScreen = new EndScreenUI(container);
+    this.disconnectUI = new DisconnectUI(container);
   }
 
   async init(): Promise<void> {
@@ -167,6 +169,8 @@ export class Game {
           this.latestSnapshot = event.snapshot;
         } else if (event.type === 'game_start') {
           this.initializeClientGame(event.data);
+        } else if (event.type === 'host_disconnected') {
+          this.handleHostDisconnect();
         }
       });
     } catch (err) {
@@ -442,12 +446,24 @@ export class Game {
         }
         case 'order_activate': {
           if (event.targetPlanetId !== undefined && event.orderType) {
+            // Targeted order with planet already selected
             const activation = {
               playerId: this.localPlayerId,
               orderType: event.orderType as OrderType,
               targetPlanetId: event.targetPlanetId,
             };
             this.network.sendOrderActivation(activation);
+          } else {
+            // Non-targeted order or need to enter target selection
+            const player = this.findLocalPlayer();
+            if (!player?.orderSlot) break;
+            const orderType = player.orderSlot;
+            if (orderType === OrderType.RUPTURE || orderType === OrderType.WARP_JAM) {
+              this.inputSystem.enterTargetSelectMode(orderType);
+            } else {
+              const activation = { playerId: this.localPlayerId, orderType };
+              this.network.sendOrderActivation(activation);
+            }
           }
           break;
         }
@@ -582,6 +598,14 @@ export class Game {
 
     // Show lobby
     this.lobbyUI.show();
+  }
+
+  private handleHostDisconnect(): void {
+    cancelAnimationFrame(this.animationFrameId);
+    this.disconnectUI.show(() => {
+      this.disconnectUI.hide();
+      this.rematch();
+    });
   }
 
   private findLocalPlayer(): PlayerComponent | undefined {
