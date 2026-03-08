@@ -27,12 +27,12 @@ export function buildMap(
   playerNames: string[],
   botSlots: Array<{ name: string; difficulty: 'Fodder' | 'Rival' | 'Warlord' }>
 ): MapBuildResult {
-  const totalPlayers = playerNames.length + botSlots.length;
   const spawnSlots = mapDef.planets.filter(p => p.startingOwner !== null).length;
 
-  // Clamp total players to available spawn slots
-  const effectivePlayers = Math.min(totalPlayers, spawnSlots);
-  const effectiveBots = Math.max(0, effectivePlayers - playerNames.length);
+  // Clamp human players and bots to available spawn slots
+  const effectiveHumans = Math.min(playerNames.length, spawnSlots);
+  const effectiveNames = playerNames.slice(0, effectiveHumans);
+  const effectiveBots = Math.max(0, Math.min(spawnSlots - effectiveHumans, botSlots.length));
   const usedBotSlots = botSlots.slice(0, effectiveBots);
 
   const planetEntityMap = new Map<number, EntityId>();
@@ -73,12 +73,12 @@ export function buildMap(
 
   // Create players and assign starting territories
   const playerEntityIds: EntityId[] = [];
-  const finalPlayerCount = playerNames.length + usedBotSlots.length;
+  const finalPlayerCount = effectiveNames.length + usedBotSlots.length;
 
   for (let i = 0; i < finalPlayerCount; i++) {
-    const isBot = i >= playerNames.length;
-    const botIdx = i - playerNames.length;
-    const name = isBot ? usedBotSlots[botIdx].name : playerNames[i];
+    const isBot = i >= effectiveNames.length;
+    const botIdx = i - effectiveNames.length;
+    const name = isBot ? usedBotSlots[botIdx].name : effectiveNames[i];
     const color = PLAYER_COLORS[i % PLAYER_COLORS.length];
 
     // Find capital for this player slot

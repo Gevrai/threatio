@@ -8,10 +8,17 @@ import type { GameStateManager, GameSnapshot, GameEvent } from '@/systems/GameSt
 import type { FleetOrder } from '@/systems/FleetMovementSystem';
 import type { OrderActivation } from '@/systems/OrderSystem';
 
+export interface GameStartData {
+  snapshot: GameSnapshot;
+  mapName: string;
+  entityMapping: Array<[number, number]>;
+  peerPlayerMap: Record<string, number>;
+}
+
 export type NetworkEvent =
   | { type: 'player_joined'; peerId: string; name: string }
   | { type: 'player_left'; peerId: string }
-  | { type: 'game_start' }
+  | { type: 'game_start'; data: GameStartData }
   | { type: 'snapshot'; snapshot: GameSnapshot }
   | { type: 'fleet_order'; order: FleetOrder }
   | { type: 'order_activation'; activation: OrderActivation }
@@ -27,8 +34,14 @@ export class NetworkManager {
     this.p2p = new P2PConnection();
   }
 
+  get localPeerId(): string { return this.p2p.localPeerId; }
+
   onEvent(handler: (event: NetworkEvent) => void): void {
     this.eventHandlers.push(handler);
+  }
+
+  clearEventHandlers(): void {
+    this.eventHandlers = [];
   }
 
   private emit(event: NetworkEvent): void {
@@ -37,6 +50,11 @@ export class NetworkManager {
 
   get roomCode(): string { return this.p2p.roomCode; }
   get role(): string { return this.p2p.role; }
+
+  /** Set the peerId -> playerId mapping for host-side validation */
+  setPeerPlayerMap(map: Map<string, number>): void {
+    this.peerPlayerMap = new Map(map);
+  }
 
   async hostGame(): Promise<string> {
     this.isHost = true;
@@ -83,10 +101,10 @@ export class NetworkManager {
     this.p2p.broadcast({ channel: 'event', data: { type: 'events', events } });
   }
 
-  /** Host: broadcast game start */
-  broadcastGameStart(snapshot: GameSnapshot): void {
+  /** Host: broadcast game start with full initialization data */
+  broadcastGameStart(data: GameStartData): void {
     if (!this.isHost) return;
-    this.p2p.broadcast({ channel: 'event', data: { type: 'game_start', snapshot } });
+    this.p2p.broadcast({ channel: 'event', data: { type: 'game_start', ...data } });
   }
 
   /** Client: send fleet order to host */
@@ -110,14 +128,21 @@ export class NetworkManager {
   }
 
   private handleHostMessage(peerId: string, msg: PeerMessage): void {
+    const boundPlayerId = this.peerPlayerMap.get(peerId);
+    if (boundPlayerId === undefined) return; // unknown peer, reject
+
     const data = msg.data as { type: string; [key: string]: unknown };
     switch (data.type) {
-      case 'fleet_order':
-        this.emit({ type: 'fleet_order', order: data.order as FleetOrder });
+      case 'fleet_order': {
+        const order = { ...(data.order as FleetOrder), playerId: boundPlayerId };
+        this.emit({ type: 'fleet_order', order });
         break;
-      case 'order_activation':
-        this.emit({ type: 'order_activation', activation: data.activation as OrderActivation });
+      }
+      case 'order_activation': {
+        const activation = { ...(data.activation as OrderActivation), playerId: boundPlayerId };
+        this.emit({ type: 'order_activation', activation });
         break;
+      }
     }
   }
 
@@ -128,11 +153,17 @@ export class NetworkManager {
         this.emit({ type: 'snapshot', snapshot: data.snapshot as GameSnapshot });
         break;
       case 'game_start':
-        this.emit({ type: 'game_start' });
-        this.emit({ type: 'snapshot', snapshot: data.snapshot as GameSnapshot });
+        this.emit({
+          type: 'game_start',
+          data: {
+            snapshot: data.snapshot as GameSnapshot,
+            mapName: data.mapName as string,
+            entityMapping: data.entityMapping as Array<[number, number]>,
+            peerPlayerMap: data.peerPlayerMap as Record<string, number>,
+          },
+        });
         break;
       case 'events':
-        // Events from host — could be processed here
         break;
     }
   }

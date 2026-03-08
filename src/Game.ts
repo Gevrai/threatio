@@ -15,7 +15,7 @@ import { AudioSystem } from '@/audio/AudioSystem';
 import { BotAI } from '@/ai/BotAI';
 import { NetworkManager } from '@/net/NetworkManager';
 import { buildMap } from '@/maps/MapBuilder';
-import { getMapForPlayerCount } from '@/maps/MapDefinitions';
+import { getMapForPlayerCount, getMapByName } from '@/maps/MapDefinitions';
 import type { MapDefinition } from '@/maps/MapDefinitions';
 import { MatchPhase, OrderType, PLAYER_COLORS } from '@/config';
 import type { PlayerComponent } from '@/components';
@@ -166,8 +166,7 @@ export class Game {
         if (event.type === 'snapshot') {
           this.latestSnapshot = event.snapshot;
         } else if (event.type === 'game_start') {
-          this.lobbyUI.hide();
-          this.startRenderLoop();
+          this.initializeClientGame(event.data);
         }
       });
     } catch (err) {
@@ -177,12 +176,26 @@ export class Game {
   }
 
   private startGame(): void {
-    this.lobbyUI.hide();
-
     // Determine player count and select map
     const humanCount = 1 + this.networkPeers.length;
     const playerCount = humanCount + this.bots.length;
-    this.mapDef = getMapForPlayerCount(playerCount);
+    const mapDef = getMapForPlayerCount(playerCount);
+
+    // Validate human players fit available spawn slots
+    const spawnSlots = mapDef.planets.filter(p => p.startingOwner !== null).length;
+    if (humanCount > spawnSlots) {
+      console.warn(`[Game] ${humanCount} human players exceed ${spawnSlots} spawn slots`);
+      return; // stay in lobby
+    }
+
+    // Trim excess bots to fit remaining spawn slots
+    while (humanCount + this.bots.length > spawnSlots && this.bots.length > 0) {
+      this.bots.pop();
+      this.lobbyPlayers.pop();
+    }
+
+    this.lobbyUI.hide();
+    this.mapDef = mapDef;
 
     // Build player name list: host + remote peers
     const playerNames = [this.playerName];
@@ -325,14 +338,132 @@ export class Game {
       }
     });
 
+    // Build peer -> playerId mapping and register with network for validation
+    const peerPlayerMap = new Map<string, number>();
+    for (let i = 0; i < this.networkPeers.length; i++) {
+      peerPlayerMap.set(this.networkPeers[i], i + 2); // host=1, peers start at 2
+    }
+    this.network.setPeerPlayerMap(peerPlayerMap);
+
     // Start the match
     this.gsm.startMatch();
 
-    // Broadcast game start to remote peers
+    // Broadcast game start with full initialization data to remote peers
     if (this.isHost && this.networkPeers.length > 0) {
-      this.network.broadcastGameStart(this.gsm.getSnapshot());
+      const entityMapping: Array<[number, number]> = [];
+      for (const [entityId, mapId] of this.entityToMapId) {
+        entityMapping.push([entityId, mapId]);
+      }
+      const peerPlayerObj: Record<string, number> = {};
+      for (const [peerId, playerId] of peerPlayerMap) {
+        peerPlayerObj[peerId] = playerId;
+      }
+      this.network.broadcastGameStart({
+        snapshot: this.gsm.getSnapshot(),
+        mapName: this.mapDef!.name,
+        entityMapping,
+        peerPlayerMap: peerPlayerObj,
+      });
     }
 
+    this.startRenderLoop();
+
+    // Wire planet input listeners after first render creates planet containers
+    requestAnimationFrame(() => {
+      const containers = new Map<number, import('pixi.js').Container>();
+      for (const [entityId] of this.entityToMapId) {
+        const container = this.planetRenderer.getContainer(entityId);
+        if (container) containers.set(entityId, container);
+      }
+      this.inputSystem.setupPlanetListeners(containers);
+    });
+  }
+
+  /** Client-side: full initialization when receiving game_start from host */
+  private initializeClientGame(data: import('@/net/NetworkManager').GameStartData): void {
+    const mapDef = getMapByName(data.mapName);
+    if (!mapDef) {
+      console.error('[Game] Unknown map:', data.mapName);
+      return;
+    }
+    this.mapDef = mapDef;
+
+    // Reconstruct entity mapping
+    this.entityToMapId.clear();
+    for (const [entityId, mapId] of data.entityMapping) {
+      this.entityToMapId.set(entityId, mapId);
+    }
+
+    // Derive local playerId from peerPlayerMap
+    const myPeerId = this.network.localPeerId;
+    this.localPlayerId = data.peerPlayerMap[myPeerId] ?? 1;
+
+    // Set player colors from snapshot
+    this.playerColors.clear();
+    for (const p of data.snapshot.players) {
+      this.playerColors.set(p.playerId, p.color);
+    }
+
+    this.latestSnapshot = data.snapshot;
+
+    // Configure renderers
+    this.planetRenderer.setMap(this.mapDef);
+    this.planetRenderer.setEntityMapping(this.entityToMapId);
+    this.fleetRenderer.setMap(this.mapDef);
+    this.fleetRenderer.setEntityMapping(this.entityToMapId);
+    this.inputSystem.setMap(this.mapDef, this.entityToMapId);
+
+    // Set local player identity on HUD and input
+    this.hudRenderer.setLocalPlayerId(this.localPlayerId);
+    this.inputSystem.setLocalPlayerId(this.localPlayerId);
+
+    // Center camera
+    this.renderer.centerOnMap(1100, 900);
+
+    // Set up input handler (client sends actions to host via network)
+    this.inputSystem.setHandler((event) => {
+      switch (event.type) {
+        case 'fleet_order':
+          if (event.sourcePlanetId !== undefined && event.targetPlanetId !== undefined) {
+            const order = {
+              playerId: this.localPlayerId,
+              sourcePlanetId: event.sourcePlanetId,
+              targetPlanetId: event.targetPlanetId,
+              armyPercent: event.armyPercent ?? 0.5,
+            };
+            this.network.sendFleetOrder(order);
+            this.audio.playSend();
+          }
+          break;
+        case 'blitz_activate': {
+          const activation = { playerId: this.localPlayerId, orderType: OrderType.BLITZ };
+          this.network.sendOrderActivation(activation);
+          break;
+        }
+        case 'order_activate': {
+          if (event.targetPlanetId !== undefined && event.orderType) {
+            const activation = {
+              playerId: this.localPlayerId,
+              orderType: event.orderType as OrderType,
+              targetPlanetId: event.targetPlanetId,
+            };
+            this.network.sendOrderActivation(activation);
+          }
+          break;
+        }
+      }
+    });
+
+    // Wire HUD pip clicks
+    this.hudRenderer.setOnPipClick((label) => {
+      if (label === 'BLITZ') {
+        this.inputSystem.activateBlitz();
+      } else {
+        this.inputSystem.activateOrder();
+      }
+    });
+
+    this.lobbyUI.hide();
     this.startRenderLoop();
 
     // Wire planet input listeners after first render creates planet containers
@@ -426,6 +557,9 @@ export class Game {
     cancelAnimationFrame(this.animationFrameId);
     this.gsm.stopMatch();
     this.endScreen.hide();
+
+    // Clear network event handlers to prevent duplicates on re-host/re-join
+    this.network.clearEventHandlers();
 
     // Reset
     this.gsm = new GameStateManager();

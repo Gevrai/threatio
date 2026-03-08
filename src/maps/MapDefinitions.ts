@@ -128,3 +128,7 @@ export function getMapForPlayerCount(count: number): MapDefinition {
   if (count <= 2) return MAP_2P_BINARY_STAR;
   return MAP_4P_CRUCIBLE;
 }
+
+export function getMapByName(name: string): MapDefinition | undefined {
+  return ALL_MAPS.find(m => m.name === name);
+}
